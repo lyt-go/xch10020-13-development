@@ -10,6 +10,9 @@ from app.services.lab_test import LabTestService
 from app.services.in_situ_test import InSituTestService
 from app.services.rock_sample import RockSampleService
 from app.services.groundwater_obs import GroundwaterObsService
+from app.services.collar_datum import CollarDatumService
+from app.services.stable_water_receipt import StableWaterReceiptService
+from app.services.borehole_handover import BoreholeHandoverService
 from app.services.drilling_log import DrillingLogService
 from app.services.survey_point import SurveyPointService
 from app.services.profile_section import ProfileSectionService
@@ -30,6 +33,9 @@ SERVICES: dict[str, BaseModuleService] = {
     "in_situ_test": InSituTestService(),
     "rock_sample": RockSampleService(),
     "groundwater_obs": GroundwaterObsService(),
+    "collar_datum": CollarDatumService(),
+    "stable_water_receipt": StableWaterReceiptService(),
+    "borehole_handover": BoreholeHandoverService(),
     "drilling_log": DrillingLogService(),
     "survey_point": SurveyPointService(),
     "profile_section": ProfileSectionService(),

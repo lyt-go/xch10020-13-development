@@ -16,6 +16,7 @@
 │   └── vite.config.ts        dev server 配置（open: false）
 ├── backend/                  FastAPI（Python） 后端
 │   ├── app/routers/resource.py  通用查询/导出/登记/动作接口
+│   ├── app/domain/water_level.py 稳定水面标高换算与孔口标高基准核验
 │   ├── app/services/<key>.py    每个模块独立领域逻辑
 │   ├── app/services/base.py     共享服务骨架
 │   └── app/store.py          内存数据仓库与示例数据
@@ -57,7 +58,10 @@ npm run dev
 | 室内试验 | `lab_test` | 试验记录 | 试验编号、样品编号、试验项目 |
 | 原位测试 | `in_situ_test` | 测试记录 | 测试编号、测试钻孔、测试类型 |
 | 岩样鉴定 | `rock_sample` | 岩样档案 | 岩样编号、取样钻孔、岩石名称 |
-| 水文观测 | `groundwater_obs` | 水文记录 | 钻孔编号、初见水位、稳定水位 |
+| 水文观测 | `groundwater_obs` | 水文记录 | 钻孔编号、所属项目、初见水位、稳定埋深、稳定水面标高、孔口标高基准编号、回执编号 |
+| 孔口标高基准 | `collar_datum` | 孔口标高记录 | 基准编号、所属项目、钻孔编号、孔口标高、测量时间、测量来源 |
+| 稳定水面回执 | `stable_water_receipt` | 稳定水面回执 | 回执编号、观测记录编号、孔口标高基准编号、孔口标高、稳定埋深、稳定水面标高 |
+| 终孔移交 | `borehole_handover` | 终孔移交单 | 移交单号、水文回执编号、孔口标高基准编号、稳定水面标高、移交材料、待补核测量 |
 | 钻探日志 | `drilling_log` | 钻探记录 | 钻孔编号、钻进回次、进尺深度 |
 | 测绘布点 | `survey_point` | 测点档案 | 测点编号、所属项目、坐标X |
 | 剖面图编绘 | `profile_section` | 剖面资料 | 剖面编号、所属项目、剖面起点 |
@@ -73,5 +77,25 @@ npm run dev
 
 - 全部模块共享`frontend/src/views/WorkbenchView.vue|tsx`和一套资源路由。
 - 各模块的校验和状态流转位于对应的服务文件中。
-- 列表接口统一返回 `{ items, total, page, size }`，动作接口统一返回 `{ ok, message }`。
+- 列表接口统一返回 `{ items, total, page, size }`，动作接口统一返回 `{ ok, message, entry, data }`。
 - 状态流转只允许在 `app/services` 里改，路由层不做业务判断。
+- 按业务编号回查单条记录：`GET /api/{module}/by-number/{number}`。
+
+## 稳定水面标高换算
+
+规则位于 `backend/app/domain/water_level.py`，水文观测、稳定水面回执和终孔移交共用：
+
+- `稳定水面标高 = 本项目同孔 孔口标高基准 - 稳定埋深`。同一孔号可以出现在多个项目，换算只使用
+  本项目同孔的基准；`H-21` 在 `PROJ-0001`（-1.50 米）和 `PROJ-0002`（-9.00 米）各有一套基准。
+- 没有基准高程时直接拒绝换算，不会把缺失基准当成高程 0；稳定埋深超过本项目同孔实际孔深时也
+  不能确认，更不会出具回执。
+- 水文观测执行 `复测水位` 时固化回执：基准编号、孔口标高、稳定埋深、稳定水面标高一起写进
+  `stable_water_receipt`。基准后来调整时重新复测会生成新回执，旧回执保留原编号、原基准和原读数，
+  并标注被哪份新回执替换。
+- 终孔移交执行 `发起移交`/`执行移交` 时给出：此次实测值关联的基准、已备好的移交材料清单、以及
+  本项目同孔尚未纳入回执的新测基准（待补核测量）。示例中 `BM-0003`（-1.35 米）确认后复测应为
+  `-4.60` 米，不会用 `-4.75` 米旧读数附新基准。
+- 已移交回执在服务重启后仍可按原回执编号核对基准和读数：
+  `GET /api/stable_water_receipt/by-number/SW-0001`。
+
+回归测试：`cd backend && .venv/bin/python -m unittest discover -s tests -v`

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.domain.water_level import WaterLevelRuleError
 from app.store import store
 
 
@@ -15,6 +16,8 @@ class BaseModuleService:
     ACTION_RULES: dict[str, str] = {}
     NEGATIVE_ACTIONS: list[str] = []
     ACTION_HOLD = None
+    RELATED_MODULES: list[str] = []
+    EXTRA_FIELDS: list[str] = []
 
     def list_entries(
         self,
@@ -44,9 +47,21 @@ class BaseModuleService:
     def get_entry(self, entry_id: int) -> dict[str, Any] | None:
         return store.find(self.MODULE, entry_id)
 
+    def get_by_number(self, number: str) -> dict[str, Any] | None:
+        field = self.LIST_FIELDS[0] if self.LIST_FIELDS else ""
+        wanted = str(number or "").strip().casefold()
+        return next(
+            (row for row in store.rows(self.MODULE)
+             if str(row.get(field, "")).strip().casefold() == wanted),
+            None,
+        )
+
     def create_entry(self, values: dict[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
-        with store.edit(self.MODULE):
-            return self._create_entry(values)
+        with store.edit_many([self.MODULE, *self.RELATED_MODULES]):
+            try:
+                return self._create_entry(values)
+            except WaterLevelRuleError as error:
+                return None, [str(error)]
 
     def _create_entry(self, values: dict[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
         missing = [
@@ -58,35 +73,49 @@ class BaseModuleService:
         rows = store.rows(self.MODULE)
         entry = {"id": max((int(row.get("id", 0)) for row in rows), default=0) + 1}
         entry.update({field: values.get(field) for field in self.LIST_FIELDS})
+        entry.update({field: values.get(field) for field in self.EXTRA_FIELDS})
         entry["status"] = self.STATUS_ORDER[0]
         entry["pending"] = True
         entry["abnormal"] = False
         rows.append(entry)
         return entry, []
 
-    def run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
-        with store.edit(self.MODULE):
-            return self._run_action(entry_id, action)
+    def run_action(
+        self,
+        entry_id: int,
+        action: str,
+        values: dict[str, Any] | None = None,
+        remark: str | None = None,
+    ) -> tuple[dict[str, Any] | None, str, dict[str, Any] | None]:
+        modules = [self.MODULE, *self.RELATED_MODULES]
+        with store.edit_many(modules):
+            return self._run_action(entry_id, action, values or {}, remark)
 
-    def _run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
+    def _run_action(
+        self,
+        entry_id: int,
+        action: str,
+        values: dict[str, Any],
+        remark: str | None = None,
+    ) -> tuple[dict[str, Any] | None, str, dict[str, Any] | None]:
         entry = store.find(self.MODULE, entry_id)
         if entry is None:
-            return None, f"{self.ENTITY} {entry_id} 不存在或已归档"
+            return None, f"{self.ENTITY} {entry_id} 不存在或已归档", None
         target = self.ACTION_RULES.get(action)
         if target is None:
-            return None, f"动作「{action}」不属于{self.MODULE}可执行范围"
+            return None, f"动作「{action}」不属于{self.MODULE}可执行范围", None
         hold = self.ACTION_HOLD
         if hold and action == hold['action']:
             field = hold['match_field']
             if not entry.get(field):
-                return None, f"缺少{field}，无法核验"
+                return None, f"缺少{field}，无法核验", None
             if any(row.get(field) == entry[field] and row['status'] == hold['source_status']
                    for row in store.rows(hold['source'])):
-                return None, hold['message']
+                return None, hold['message'], None
         entry["status"] = target
         entry["pending"] = target not in ("已确认", self.STATUS_ORDER[-1])
         entry["abnormal"] = action in self.NEGATIVE_ACTIONS
-        return entry, f"{self.ENTITY}已{action}"
+        return entry, f"{self.ENTITY}已{action}", None
 
     def domain_snapshot(self) -> dict[str, Any]:
         """返回本模块的状态统计与业务对象，供其他模块读取。"""

@@ -46,22 +46,46 @@
         </tr>
       </thead>
       <tbody>
-        <tr v-for="row in rows" :key="String(row.id)" :data-testid="`row-${row.id}`" :data-status="String(row.status)">
-          <td v-for="column in meta.fields" :key="column">{{ row[column] ?? '—' }}</td>
-          <td>{{ row.status }}</td>
-          <td class="row-actions">
-            <button
-              v-for="action in meta.actions"
-              :key="action"
-              class="link"
-              type="button"
-              :data-testid="`action-${row.id}-${action}`"
-              @click="runAction(action, row)"
-            >
-              {{ action }}
-            </button>
-          </td>
-        </tr>
+        <template v-for="row in rows" :key="String(row.id)">
+          <tr :data-testid="`row-${row.id}`" :data-status="String(row.status)">
+            <td v-for="column in meta.fields" :key="column">{{ row[column] ?? '—' }}</td>
+            <td>{{ row.status }}</td>
+            <td class="row-actions">
+              <button
+                v-for="action in meta.actions"
+                :key="action"
+                class="link"
+                type="button"
+                :data-testid="`action-${row.id}-${action}`"
+                @click="runAction(action, row)"
+              >
+                {{ action }}
+              </button>
+              <button
+                v-if="hasDetails(row)"
+                class="link"
+                type="button"
+                :data-testid="`detail-${row.id}`"
+                @click="toggleDetail(row)"
+              >
+                {{ expandedIds.has(Number(row.id)) ? '收起核对明细' : '核对明细' }}
+              </button>
+            </td>
+          </tr>
+          <tr v-if="hasDetails(row) && expandedIds.has(Number(row.id))" :data-testid="`detail-row-${row.id}`">
+            <td :colspan="meta.fields.length + 2">
+              <div v-for="field in meta.detailFields" :key="field" class="detail-block">
+                <strong>{{ field }}</strong>
+                <ul v-if="Array.isArray(row[field])" class="detail-list">
+                  <li v-for="(item, index) in row[field] as unknown[]" :key="index">
+                    {{ detailText(item) }}
+                  </li>
+                </ul>
+                <p v-else>{{ row[field] ?? '—' }}</p>
+              </div>
+            </td>
+          </tr>
+        </template>
         <tr v-if="!rows.length">
           <td :colspan="meta.fields.length + 2" class="empty-state">
             暂无{{ meta.name }}数据，可先登记{{ meta.entity }}
@@ -88,6 +112,7 @@
 
     <footer class="page-foot">
       <span>共 {{ total }} 条{{ meta.name }}记录</span>
+      <span v-if="lastMessage" class="result-text" data-testid="result-message">{{ lastMessage }}</span>
       <span v-if="errorMessage" class="error-text">{{ errorMessage }}</span>
     </footer>
   </section>
@@ -110,11 +135,36 @@ const meta = moduleMeta(props.moduleKey)
 const rows = ref<EntryRow[]>([])
 const total = ref(0)
 const errorMessage = ref('')
+const lastMessage = ref('')
 const filters = ref<Record<string, string>>({})
 const filterFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
+const expandedIds = ref(new Set<number>())
+
+function hasDetails(row: EntryRow): boolean {
+  return Boolean(meta.detailFields?.some((field) => row[field] != null))
+}
+
+function toggleDetail(row: EntryRow) {
+  const id = Number(row.id)
+  const next = new Set(expandedIds.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  expandedIds.value = next
+}
+
+function detailText(item: unknown): string {
+  if (item && typeof item === 'object') {
+    return Object.entries(item as Record<string, unknown>)
+      .filter(([, value]) => value !== '' && value !== null && value !== undefined)
+      .map(([key, value]) => `${key}：${typeof value === 'object' ? JSON.stringify(value) : value}`)
+      .join('；')
+  }
+  return String(item ?? '—')
+}
+
 const stats = computed(() => [
   { label: meta.metrics[0], value: total.value },
   { label: meta.metrics[1], value: rows.value.filter((row) => row.status === meta.statuses[1]).length },
@@ -167,9 +217,11 @@ async function submitCreate() {
 
 async function runAction(action: string, row: EntryRow) {
   errorMessage.value = ''
+  lastMessage.value = ''
   try {
     const result = await applyAction(meta.key, Number(row.id), action)
     if (!result.ok) throw new Error(result.message)
+    lastMessage.value = result.message
     await reload()
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '操作失败'

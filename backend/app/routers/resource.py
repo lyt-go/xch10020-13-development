@@ -8,6 +8,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
+from app.domain.water_level import WaterLevelRuleError
 from app.schemas import ActionPayload, ActionResult, EntryPayload, PageResult
 from app.services import service_for
 
@@ -82,17 +83,37 @@ def get_entry(module: str, entry_id: int) -> dict[str, Any]:
     return entry
 
 
+@router.get("/{module}/by-number/{number}", response_model=dict)
+def get_entry_by_number(module: str, number: str) -> dict[str, Any]:
+    """按业务编号回查，已移交回执在重启后仍能按原编号核对基准和读数。"""
+    service = require_service(module)
+    entry = service.get_by_number(number)
+    if entry is None:
+        raise HTTPException(status_code=404, detail=f"{service.ENTITY} {number} 不存在或已归档")
+    return entry
+
+
 @router.post("/{module}", response_model=ActionResult)
 def create_entry(module: str, payload: EntryPayload) -> ActionResult:
     service = require_service(module)
     entry, missing = service.create_entry(payload.values)
     if missing:
-        return ActionResult(ok=False, message=f"缺少必填字段：{'、'.join(missing)}")
+        field_only = all(item in service.REQUIRED_FIELDS for item in missing)
+        if field_only:
+            message = f"缺少必填字段：{'、'.join(missing)}"
+        else:
+            message = "；".join(missing)
+        return ActionResult(ok=False, message=message)
     return ActionResult(ok=True, message=f"{service.ENTITY}已登记", entry=entry)
 
 
 @router.post("/{module}/{entry_id}/actions", response_model=ActionResult)
 def run_action(module: str, entry_id: int, payload: ActionPayload) -> ActionResult:
     service = require_service(module)
-    entry, message = service.run_action(entry_id, payload.action.strip())
-    return ActionResult(ok=entry is not None, message=message, entry=entry)
+    try:
+        entry, message, data = service.run_action(
+            entry_id, payload.action.strip(), payload.values, payload.remark
+        )
+    except WaterLevelRuleError as error:
+        return ActionResult(ok=False, message=str(error))
+    return ActionResult(ok=entry is not None, message=message, entry=entry, data=data)

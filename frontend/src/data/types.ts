@@ -18,6 +18,8 @@ export type ModuleMeta = {
   actions: string[]
   actionTargets: Record<string, string>
   hold?: { action: string; source: string; match_field: string; source_status: string; message: string } | null
+  /** 明细字段：单元格里是数组/对象时，可在行内展开“核对明细”。 */
+  detailFields?: string[]
   metrics: string[]
 }
 
@@ -31,6 +33,8 @@ export type PageResult = {
 export type ActionResult = {
   ok: boolean
   message: string
+  entry?: EntryRow | null
+  data?: Record<string, unknown> | null
 }
 
 export type OverviewResult = {
